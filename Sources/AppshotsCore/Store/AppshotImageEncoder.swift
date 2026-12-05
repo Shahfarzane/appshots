@@ -71,8 +71,16 @@ extension AppshotStore {
         appIconBitmap(forBundleID: bundleID)?.cgImage
     }
 
-    /// Loads the app's icon (sized to 128x128) as a bitmap, keyed by bundle
-    /// identifier. Shared by `appIconDataURL(for:)` and `appIconCGImage(forBundleID:)`.
+    /// Pixel edge of the rendered app icon. The transition card draws it at 40pt @2x, and the
+    /// context data URL only needs a thumbnail.
+    static let appIconPixelSize = 128
+
+    /// Renders the app's icon into a single 128x128 bitmap, keyed by bundle identifier. Shared
+    /// by `appIconDataURL(for:)` and `appIconCGImage(forBundleID:)`.
+    ///
+    /// Draws only the one size it needs. Going through `tiffRepresentation` instead encodes
+    /// every representation of the icon (~32 reps, ~70 MB) and cost 0.5–1.7 s per capture on
+    /// the save path, which delayed the post-capture send.
     private func appIconBitmap(forBundleID bundleID: String) -> NSBitmapImageRep? {
         guard bundleID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false,
               let appURL = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID)
@@ -81,11 +89,32 @@ extension AppshotStore {
         }
 
         let icon = NSWorkspace.shared.icon(forFile: appURL.path)
-        icon.size = NSSize(width: 128, height: 128)
-        guard let tiffData = icon.tiffRepresentation else {
+        let edge = Self.appIconPixelSize
+        guard let bitmap = NSBitmapImageRep(
+            bitmapDataPlanes: nil,
+            pixelsWide: edge,
+            pixelsHigh: edge,
+            bitsPerSample: 8,
+            samplesPerPixel: 4,
+            hasAlpha: true,
+            isPlanar: false,
+            colorSpaceName: .deviceRGB,
+            bytesPerRow: 0,
+            bitsPerPixel: 0
+        ),
+            let context = NSGraphicsContext(bitmapImageRep: bitmap)
+        else {
             return nil
         }
-        return NSBitmapImageRep(data: tiffData)
+
+        let rect = NSRect(x: 0, y: 0, width: edge, height: edge)
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = context
+        context.imageInterpolation = .high
+        icon.draw(in: rect, from: .zero, operation: .copy, fraction: 1)
+        context.flushGraphics()
+        NSGraphicsContext.restoreGraphicsState()
+        return bitmap
     }
 
     func dayFolderName(for date: Date) -> String {
